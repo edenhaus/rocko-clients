@@ -33,8 +33,10 @@ NEXT_MAJOR = f"{int(API_VERSION.split('.', 1)[0]) + 1}.0.0"
 class FakeDaemon:
     """The daemon's side of the WebSocket, scripted by a test.
 
-    It greets with `hello` (or whatever `hello` is set to: a dict is sent as
-    JSON, `str` and `bytes` as they are), records every frame it receives,
+    It upgrades each WebSocket once `upgrade` is set (it is unless a test
+    clears it), greets with `hello` (or whatever `hello` is set to: a dict is
+    sent as JSON, `str` and `bytes` as they are, `None` not at all), sets
+    `disconnected` when a connection ends, records every frame it receives,
     and answers each with `on_frame`, which by default sends a `pong` for
     `ping` and a successful `result` from `results` for everything else.
 
@@ -52,6 +54,9 @@ class FakeDaemon:
         self.frame_received = asyncio.Event()
         self.on_frame: Callable[[dict[str, Any]], Awaitable[None]] = self.answer
         self.ws: web.WebSocketResponse | None = None
+        self.upgrade = asyncio.Event()
+        self.upgrade.set()
+        self.disconnected = asyncio.Event()
         self.connections = 0
         self.pair_answer: tuple[int, bytes] = (204, b"")
         self.pair_requests: list[bytes] = []
@@ -88,16 +93,19 @@ class FakeDaemon:
             await self._runner.cleanup()
 
     async def _handle(self, request: web.Request) -> web.WebSocketResponse:
+        await self.upgrade.wait()
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self.ws = ws
         self.connections += 1
-        await self.send(self.hello)
+        if self.hello is not None:
+            await self.send(self.hello)
         async for message in ws:
             frame = json.loads(message.data)
             self.received.append(frame)
             self.frame_received.set()
             await self.on_frame(frame)
+        self.disconnected.set()
         return ws
 
     async def send(self, frame: object) -> None:

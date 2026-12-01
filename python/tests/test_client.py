@@ -422,6 +422,60 @@ async def test_a_missing_socket_cannot_connect(fake: FakeDaemon) -> None:
     assert client._session is None
 
 
+async def test_a_connect_timed_out_waiting_for_hello_drops_the_connection(
+    fake: FakeDaemon,
+) -> None:
+    fake.hello = None
+    client = RockoClient(fake.path)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.1):
+            await client.connect()
+    assert not client.connected
+    assert client._session is None, "the client's own session is closed again"
+    async with asyncio.timeout(1):
+        await fake.disconnected.wait()
+
+
+async def test_a_connect_timed_out_waiting_for_hello_drops_it_from_a_session_passed_in(
+    fake: FakeDaemon,
+) -> None:
+    fake.hello = None
+    async with aiohttp.ClientSession(
+        connector=aiohttp.UnixConnector(path=str(fake.path))
+    ) as session:
+        client = RockoClient(fake.path, session=session)
+        with pytest.raises(TimeoutError) as raised:
+            async with asyncio.timeout(0.1):
+                await client.connect()
+        assert not client.connected
+        # `raised` keeps the traceback, and with it the half-open socket, alive:
+        # only `connect` itself can have closed it, not garbage collection.
+        # Well inside aiohttp's 10 s close timeout: no closing handshake is waited for.
+        async with asyncio.timeout(1):
+            await fake.disconnected.wait()
+        assert raised.traceback
+        assert not session.closed
+        fake.hello = HELLO
+        await client.connect()
+        await client.ping()
+        await client.close()
+
+
+async def test_a_connect_timed_out_in_the_upgrade_closes_its_own_session(
+    fake: FakeDaemon,
+) -> None:
+    fake.upgrade.clear()
+    client = RockoClient(fake.path)
+    try:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.1):
+                await client.connect()
+    finally:
+        fake.upgrade.set()
+    assert not client.connected
+    assert client._session is None
+
+
 async def test_a_session_passed_in_stays_open_and_the_client_reconnects(fake: FakeDaemon) -> None:
     async with aiohttp.ClientSession(
         connector=aiohttp.UnixConnector(path=str(fake.path))

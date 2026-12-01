@@ -10,6 +10,7 @@ module only moves frames.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 from typing import TYPE_CHECKING, Any, Protocol, Self
@@ -207,7 +208,11 @@ class RockoClient(Commands):
         return self._hello
 
     async def connect(self) -> Hello:
-        """Open the WebSocket and read `hello`; fails unless this client accepts its API version."""
+        """Open the WebSocket and read `hello`; fails unless this client accepts its API version.
+
+        Nothing here times out on its own: wrap it in `asyncio.timeout`. A
+        `connect` cancelled that way leaves nothing open behind it.
+        """
         if self._ws is not None:
             msg = "already connected"
             raise RockoError(msg)
@@ -219,10 +224,17 @@ class RockoClient(Commands):
             await self._close_session()
             msg = f"cannot open {self._endpoint}: {err}"
             raise CannotConnectError(msg) from err
+        except BaseException:
+            await self._close_session()
+            raise
         try:
             hello = await self._read_hello(ws)
         except RockoError:
             await ws.close()
+            await self._close_session()
+            raise
+        except BaseException:
+            await self._abort(ws)
             await self._close_session()
             raise
         _LOGGER.debug("connected to rocko %s, API %s", hello.version, hello.api)
@@ -234,6 +246,20 @@ class RockoClient(Commands):
         self._closed = asyncio.get_running_loop().create_future()
         self._reader = asyncio.create_task(self._read(ws, self._closed), name="rocko-client-reader")
         return hello
+
+    @staticmethod
+    async def _abort(ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Drop `ws` without waiting for the daemon's half of the closing handshake.
+
+        For a `connect` given up, by the caller's timeout above all: a daemon
+        that never greeted will not answer a close frame either, and `close`
+        would wait for it up to aiohttp's close timeout. aiohttp closes the
+        connection itself when its `close` is cancelled, so a deadline that
+        has already passed turns `close` into an abort.
+        """
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(0):
+                await ws.close()
 
     @staticmethod
     async def _read_hello(ws: aiohttp.ClientWebSocketResponse) -> Hello:
