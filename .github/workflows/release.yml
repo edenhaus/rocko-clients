@@ -81,7 +81,7 @@ jobs:
           done
           echo "::error::schema/api.json is the API bundle of no published rocko release: release rocko first, or sync the schema from a release (sync-schema with its tag as ref)"
           exit 1
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install_args: uv
           cache: false # nothing cached reaches a release job
