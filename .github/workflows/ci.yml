@@ -62,7 +62,7 @@ jobs:
       contents: write # the draft release
       pull-requests: read # the merged PRs' titles
     steps:
-      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+      - uses: release-drafter/release-drafter@a8c0645c9a394340fc4c35b945a4c5d227fd82da # v8.1.0
 
   # The workflows' security audit with zizmor's online audits, which the prek hook leaves out (an
   # advisory against a pinned action, a pin no tag or branch of its repository holds, a ref both a
